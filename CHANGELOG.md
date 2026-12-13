@@ -6,6 +6,10 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 
 ## [Unreleased]
 
+### Changed
+
+- **Node.js 22 is now the minimum supported version, and the Docker image runs on Node.js 26.** `engines.node` moves from `>=20.0.0` to `>=22.0.0`, both Dockerfile stages move from `node:20-alpine` to `node:26-alpine`, and CI now tests on Node 22.x and 26.x instead of 20.x and 22.x. Node 20 is no longer supported.
+
 ### Fixed
 
 - **The HTTP transport no longer exits on a malformed request (WYREAI-741).** The request
