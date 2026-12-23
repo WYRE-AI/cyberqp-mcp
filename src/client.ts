@@ -52,6 +52,15 @@ export function getCredentials(): CyberQpCredentials | null {
 // per-request credential (single-tenant AUTH_MODE=env with X-CyberQP-Region).
 const regionStore = new AsyncLocalStorage<CyberQpRegion>();
 
+/**
+ * Run `fn` with `region` as the request-scoped region override. Used by
+ * single-tenant HTTP (AUTH_MODE=env) when a request carries X-CyberQP-Region
+ * but no per-request credential. The region is stored in AsyncLocalStorage, so
+ * concurrent requests keep their own region and no shared state is mutated.
+ * A region on the request-scoped gateway credentials takes precedence; the
+ * value is validated against the allowlist when the base URL is resolved, and
+ * an invalid region throws CyberQpRegionError.
+ */
 export function runWithRegion<T>(region: CyberQpRegion, fn: () => T): T {
   return regionStore.run(region, fn);
 }
