@@ -1,7 +1,8 @@
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './server.js';
-import { runWithCredentials } from './client.js';
+import { runWithCredentials, runWithRegion } from './client.js';
+import { normalizeRegion, type CyberQpRegion } from './region.js';
 import { logger } from './utils/logger.js';
 import { MAX_REQUEST_BODY_BYTES } from './input-limits.js';
 import { verifyS2sHeader, S2S_HEADER } from './s2s-verify.js';
@@ -41,6 +42,33 @@ const S2S_UNAUTHORIZED = {
   error:
     'Missing or invalid X-Gateway-S2S header: this endpoint only accepts requests signed by the gateway.',
 };
+
+const INVALID_REGION = {
+  error: 'Bad request: X-CyberQP-Region must be "us" or "eu".',
+};
+
+const INVALID_REGION_ENV_ERROR =
+  'Refusing to start: CYBERQP_REGION is set to an unsupported value. Use "us" or "eu".';
+
+/**
+ * Parse the optional X-CyberQP-Region header against the strict allowlist.
+ * Absent -> undefined (caller decides the default). Present but not 'us'/'eu'
+ * after trim/lowercase (including URLs, hostnames, repeated headers) -> invalid.
+ * The raw value is never echoed back or logged.
+ */
+function parseRegionHeader(
+  value: string | string[] | undefined
+): { ok: true; region: CyberQpRegion | undefined } | { ok: false } {
+  if (value === undefined) return { ok: true, region: undefined };
+  if (typeof value !== 'string') return { ok: false };
+  try {
+    // An empty/whitespace-only header is treated as absent.
+    if (value.trim() === '') return { ok: true, region: undefined };
+    return { ok: true, region: normalizeRegion(value) };
+  } catch {
+    return { ok: false };
+  }
+}
 
 const GATEWAY_CREDENTIALS_UNAUTHORIZED = {
   error: 'Unauthorized: missing required gateway credential header X-CyberQP-Access-Token',
@@ -97,6 +125,18 @@ export async function startHttpTransport(): Promise<Server> {
   const port = parseInt(process.env.MCP_HTTP_PORT || '8080', 10);
   const host = resolveBindHost(insecureDev);
   const isGatewayMode = process.env.AUTH_MODE === 'gateway';
+
+  // Single-tenant modes use CYBERQP_REGION as the default region. Fail fast on
+  // an unsupported value. Gateway mode ignores CYBERQP_REGION entirely: each
+  // request's region comes only from X-CyberQP-Region (default 'us').
+  if (!isGatewayMode) {
+    try {
+      normalizeRegion(process.env.CYBERQP_REGION);
+    } catch {
+      logger.error(INVALID_REGION_ENV_ERROR);
+      process.exit(1);
+    }
+  }
 
   const httpServer = createHttpServer(async (req, res) => {
     // Only the path is used, so parse against a fixed base rather than the
@@ -167,6 +207,7 @@ export async function startHttpTransport(): Promise<Server> {
       await transport.handleRequest(req, res);
     };
 
+
     let accessToken: string | undefined;
     if (isGatewayMode) {
       // Gateway mode: the access token must arrive on every request. Do not
@@ -178,6 +219,17 @@ export async function startHttpTransport(): Promise<Server> {
         return;
       }
     }
+
+    // Region selection is allowlisted ('us' | 'eu'); reject anything else with
+    // 400 rather than falling back or forwarding it. Runs after the S2S check and, in gateway
+    // mode, the credential-presence check, so unauthenticated callers still get 401 first.
+    const parsedRegion = parseRegionHeader(req.headers['x-cyberqp-region']);
+    if (!parsedRegion.ok) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(INVALID_REGION));
+      return;
+    }
+    const headerRegion = parsedRegion.region;
 
     // Body cap runs only after S2S and (in gateway mode) the credential-presence
     // check pass, so unauthenticated callers still get 401 before any 413.
@@ -195,7 +247,15 @@ export async function startHttpTransport(): Promise<Server> {
     }
 
     if (accessToken) {
-      await runWithCredentials({ accessToken }, handle);
+      // Gateway mode: pin the region per request ('us' when the header is
+      // absent) so a process-level CYBERQP_REGION can never leak across tenants.
+      await runWithCredentials({ accessToken, region: headerRegion ?? 'us' }, handle);
+      return;
+    }
+
+    if (headerRegion) {
+      // Single-tenant HTTP: a per-request region overrides CYBERQP_REGION.
+      await runWithRegion(headerRegion, handle);
       return;
     }
 

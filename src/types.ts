@@ -8,6 +8,11 @@
  */
 export interface CyberQpCredentials {
   accessToken: string;
+  /**
+   * Optional CyberQP region for this credential ('us' or 'eu'). Unset means
+   * the default 'us'. Validated against a fixed allowlist before use.
+   */
+  region?: string;
 }
 
 /** Thrown when CyberQP rejects the access token (HTTP 401) - distinct from rate limiting so callers get an honest error. */

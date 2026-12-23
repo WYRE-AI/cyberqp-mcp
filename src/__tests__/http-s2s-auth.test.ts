@@ -377,7 +377,7 @@ describe('HTTP /mcp authentication', () => {
     const text = payload.result?.content?.[0]?.text ?? '';
     expect(JSON.parse(text)).toEqual({ name: 'Acme' });
     expect(runWithCredentialsMock).toHaveBeenCalledWith(
-      { accessToken: HEADER_ACCESS_TOKEN },
+      { accessToken: HEADER_ACCESS_TOKEN, region: 'us' },
       expect.any(Function)
     );
     const vendorCalls = vendorFetchCalls();
@@ -429,7 +429,7 @@ describe('HTTP /mcp authentication', () => {
     });
     expect(accepted.status).toBe(200);
     expect(runWithCredentialsMock).toHaveBeenCalledWith(
-      { accessToken: HEADER_ACCESS_TOKEN },
+      { accessToken: HEADER_ACCESS_TOKEN, region: 'us' },
       expect.any(Function)
     );
   });
