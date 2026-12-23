@@ -19,6 +19,7 @@ Copy [`.env.example`](.env.example) and set the variables below. The stdio trans
 | `MCP_ALLOW_INSECURE_DEV` | Set to exactly `1` only for local development to start HTTP without `CONDUIT_S2S_SECRET`. The process logs a warning, does not enforce `X-Gateway-S2S`, and binds `127.0.0.1` only. A wider `MCP_HTTP_HOST` (including `0.0.0.0`) is ignored and the override is logged. A known placeholder secret is still rejected. |
 | `MCP_HTTP_HOST` | Bind address when `MCP_TRANSPORT=http`. Unset binds `127.0.0.1`. A configured `CONDUIT_S2S_SECRET` honors this value (the container image sets `0.0.0.0`). With no secret, the insecure-dev bypass forces `127.0.0.1`. |
 | `MCP_HTTP_PORT` | HTTP port. Defaults to `8080`. |
+| `CYBERQP_REGION` | CyberQP region for stdio and single-tenant HTTP (`AUTH_MODE=env`): `us` (default) or `eu`. Case and surrounding whitespace are ignored. Any other value stops the server at startup. Gateway mode ignores it; see [Region](#region). |
 | `LOG_LEVEL` | `debug` \| `info` (default) \| `warn` \| `error`. |
 
 `/health` stays unauthenticated and does not read credentials.
@@ -39,6 +40,19 @@ In `AUTH_MODE=gateway`, `/mcp` also requires `X-CyberQP-Access-Token`. That head
 X-Gateway-S2S: t=1710000000,v1=<hmac-sha256 of "t=1710000000">
 X-CyberQP-Access-Token: <live bearer token>
 ```
+
+### Region
+
+CyberQP runs separate US and EU tenants. The API host is picked from a fixed allowlist only:
+
+| Region | API host |
+|---|---|
+| `us` (default) | `https://us.getquickpass.com` |
+| `eu` | `https://eu.getquickpass.com` |
+
+- **Gateway mode (`AUTH_MODE=gateway`)**: the Conduit gateway may send `X-CyberQP-Region: us` or `eu` on each `/mcp` request, next to `X-CyberQP-Access-Token`. The value is trimmed and lowercased, so `EU` and ` us ` work. If the header is missing or empty, the request uses `us`. `CYBERQP_REGION` is ignored in gateway mode. The region applies only to that request, so concurrent tenants in different regions never share state.
+- **stdio and single-tenant HTTP (`AUTH_MODE=env`)**: the region comes from `CYBERQP_REGION` (default `us`). Single-tenant HTTP also accepts `X-CyberQP-Region` on a request, which overrides `CYBERQP_REGION` for that request.
+- Any other value, including URLs, hostnames, or paths, is rejected. HTTP answers `400` with a JSON error naming the allowed values and makes no upstream call. The rejected value is not echoed back. An unsupported `CYBERQP_REGION` stops the server at startup.
 
 Single-tenant HTTP (`AUTH_MODE=env`) still requires a valid `X-Gateway-S2S` header. The access token then comes from `CYBERQP_ACCESS_TOKEN`.
 

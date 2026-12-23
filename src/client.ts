@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from './utils/logger.js';
 import { CyberQpApiError, CyberQpAuthError, CyberQpRateLimitError } from './types.js';
+import {
+  baseUrlForRegion,
+  normalizeRegion,
+  type CyberQpRegion,
+} from './region.js';
 import type {
   CheckJitAccountExistsParams,
   CustomerAccountsCountResponse,
@@ -20,11 +25,12 @@ import type {
   TenantCompanyDataResponse,
 } from './types.js';
 
-export const BASE_URL = 'https://us.getquickpass.com';
+export { BASE_URL, REGION_BASE_URLS, normalizeRegion, baseUrlForRegion } from './region.js';
+export type { CyberQpRegion } from './region.js';
 
 // Request-scoped credential store. In gateway mode the HTTP layer runs each
-// request inside runWithCredentials({accessToken}); getCredentials() reads
-// from it. Falls back to process.env for stdio/single-tenant mode.
+// request inside runWithCredentials({accessToken, region}); getCredentials()
+// reads from it. Falls back to process.env for stdio/single-tenant mode.
 const credStore = new AsyncLocalStorage<CyberQpCredentials>();
 
 export function runWithCredentials<T>(creds: CyberQpCredentials, fn: () => T): T {
@@ -42,6 +48,40 @@ export function getCredentials(): CyberQpCredentials | null {
   return { accessToken };
 }
 
+// Request-scoped region override for HTTP requests that carry a region but no
+// per-request credential (single-tenant AUTH_MODE=env with X-CyberQP-Region).
+const regionStore = new AsyncLocalStorage<CyberQpRegion>();
+
+/**
+ * Run `fn` with `region` as the request-scoped region override. Used by
+ * single-tenant HTTP (AUTH_MODE=env) when a request carries X-CyberQP-Region
+ * but no per-request credential. The region is stored in AsyncLocalStorage, so
+ * concurrent requests keep their own region and no shared state is mutated.
+ * A region on the request-scoped gateway credentials takes precedence; the
+ * value is validated against the allowlist when the base URL is resolved, and
+ * an invalid region throws CyberQpRegionError.
+ */
+export function runWithRegion<T>(region: CyberQpRegion, fn: () => T): T {
+  return regionStore.run(region, fn);
+}
+
+/**
+ * Resolve the API base URL for the current request:
+ * 1. the per-request region on gateway credentials (AsyncLocalStorage), else
+ * 2. the per-request region from runWithRegion(), else
+ * 3. CYBERQP_REGION from the environment, else
+ * 4. 'us'.
+ * Every value goes through the strict allowlist; an invalid region throws
+ * CyberQpRegionError instead of falling back.
+ */
+export function getBaseUrl(): string {
+  const scopedCreds = credStore.getStore();
+  if (scopedCreds?.region !== undefined) return baseUrlForRegion(normalizeRegion(scopedCreds.region));
+  const scopedRegion = regionStore.getStore();
+  if (scopedRegion !== undefined) return baseUrlForRegion(normalizeRegion(scopedRegion));
+  return baseUrlForRegion(normalizeRegion(process.env.CYBERQP_REGION));
+}
+
 function buildQuery(params: Record<string, unknown> = {}): URLSearchParams {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -57,7 +97,7 @@ async function doGet<T>(
   query?: Record<string, unknown>
 ): Promise<T> {
   const qs = query ? buildQuery(query).toString() : '';
-  const url = `${BASE_URL}${path}${qs ? `?${qs}` : ''}`;
+  const url = `${getBaseUrl()}${path}${qs ? `?${qs}` : ''}`;
   const res = await fetch(url, {
     method: 'GET',
     headers: { Authorization: `Bearer ${creds.accessToken}`, Accept: 'application/json' },
