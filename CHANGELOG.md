@@ -6,6 +6,10 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the tool-input limit error message to "Tool input has more than 10000 values. Send fewer values."; the limit and error behavior remain unchanged.
+
 ### Added
 
 - **US/EU region support (WYREAI-2375).** The upstream CyberQP host is now chosen from a fixed allowlist: `us` -> `https://us.getquickpass.com` (default) and `eu` -> `https://eu.getquickpass.com`. In gateway mode the region comes from the per-request `X-CyberQP-Region` header (trimmed, case-insensitive; absent means `us`; `CYBERQP_REGION` is ignored) and is carried in request-scoped storage, so concurrent tenants stay isolated. stdio and single-tenant HTTP read `CYBERQP_REGION`. Any other value is rejected: HTTP answers `400`, and an unsupported `CYBERQP_REGION` stops the server at startup. URLs or hostnames are never accepted, so region selection cannot be used for SSRF.
